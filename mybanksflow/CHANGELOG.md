@@ -1,3 +1,7 @@
+# 1.0.2
+
+- Vooraf gebouwde en geteste AMD64-container, zonder lokale Docker-build.
+
 # 1.0.1
 
 - Herstelt de installatiefout bij verouderde npm-pakketgegevens.

@@ -1,0 +1,93 @@
+name: MyBanksFlow stable images
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mybanksflow-release
+  cancel-in-progress: false
+jobs:
+  images:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read version
+        run: |
+          version=$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mybanksflow/config.yaml)
+          test -n "$version"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build native container
+        run: |
+          docker build --pull --build-arg BUILD_VERSION="$APP_VERSION" --build-arg BUILD_ARCH=amd64 --label org.opencontainers.image.source=https://github.com/ferrynl/ha-mybanksflow --label io.hass.type=addon --label io.hass.version="$APP_VERSION" --label io.hass.arch="${{ matrix.arch }}" -t mybanksflow-native:test mybanksflow
+      - name: Test the exact container
+        run: |
+          set -euo pipefail
+          docker volume create mbf-test
+          trap 'docker logs mbf-test || true; docker rm -f mbf-test || true; docker volume rm mbf-test || true' EXIT
+          docker run --rm -v mbf-test:/data --entrypoint python3 mybanksflow-native:test -c 'import json,secrets; from pathlib import Path; Path("/data/options.json").write_text(json.dumps({"admin_email":"ci@example.com","admin_password":secrets.token_urlsafe(32)}))'
+          docker run -d --name mbf-test --network none -v mbf-test:/data mybanksflow-native:test
+          for stage in start restart; do
+            if [ "$stage" = restart ]; then docker restart -t 90 mbf-test; fi
+            ready=0
+            for i in $(seq 1 240); do
+              if docker exec mbf-test python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8099/',timeout=2).status==200"; then ready=1; break; fi
+              test "$(docker inspect -f '{{.State.Running}}' mbf-test)" = true
+              sleep 1
+            done
+            test "$ready" = 1
+            docker exec mbf-test test -s /data/admin.json
+          done
+      - name: Security scan
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          version: 'v0.77.0'
+          image-ref: mybanksflow-native:test
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Publish and verify public image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/ferrynl/mybanksflow-${ARCH}:${APP_VERSION}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag mybanksflow-native:test "$image"
+          docker push "$image"
+          docker logout ghcr.io
+          docker image rm "$image"
+          docker --config "$(mktemp -d)" pull "$image"
+          test "$(docker image inspect -f '{{.Architecture}}' "$image")" = "$(if [ "$ARCH" = aarch64 ]; then echo arm64; else echo amd64; fi)"
+  release:
+    needs: images
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mybanksflow/config.yaml)
+          test -n "$version"
+          if ! gh release view "v$version" >/dev/null 2>&1; then
+            gh release create "v$version" --target "$GITHUB_SHA" --title "MyBanksFlow $version" --notes "Prebuilt and validated AMD64 image."
+          fi
