@@ -38,19 +38,62 @@ jobs:
         run: |
           set -euo pipefail
           docker volume create mbf-test
-          trap 'docker logs mbf-test || true; docker rm -f mbf-test || true; docker volume rm mbf-test || true' EXIT
+          docker network create --internal --subnet 172.30.32.0/24 mbf-test
+          trap 'docker logs mbf-test || true; docker rm -f mbf-test || true; docker volume rm mbf-test || true; docker network rm mbf-test || true' EXIT
           docker run --rm -v mbf-test:/data --entrypoint python3 mybanksflow-native:test -c 'import json,secrets; from pathlib import Path; Path("/data/options.json").write_text(json.dumps({"admin_email":"ci@example.com","admin_password":secrets.token_urlsafe(32)}))'
-          docker run -d --name mbf-test --network none -v mbf-test:/data mybanksflow-native:test
+          docker run -d --name mbf-test --network mbf-test --ip 172.30.32.3 -v mbf-test:/data mybanksflow-native:test
           for stage in start restart; do
             if [ "$stage" = restart ]; then docker restart -t 90 mbf-test; fi
             ready=0
             for i in $(seq 1 240); do
-              if docker exec mbf-test python3 -c "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8099/',timeout=2).status==200"; then ready=1; break; fi
+              if docker run --rm --network mbf-test --ip 172.30.32.2 --entrypoint python3 mybanksflow-native:test -c "import urllib.request; assert urllib.request.urlopen('http://172.30.32.3:8099/',timeout=2).status==200"; then ready=1; break; fi
               test "$(docker inspect -f '{{.State.Running}}' mbf-test)" = true
               sleep 1
             done
             test "$ready" = 1
             docker exec mbf-test test -s /data/admin.json
+            docker run --rm --network mbf-test --ip 172.30.32.4 --entrypoint python3 mybanksflow-native:test -c 
+          done
+      - name: Security scan
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          version: 'v0.77.0'
+          image-ref: mybanksflow-native:test
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Publish and verify public image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/ferrynl/mybanksflow-${ARCH}:${APP_VERSION}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag mybanksflow-native:test "$image"
+          docker push "$image"
+          docker logout ghcr.io
+          docker image rm "$image"
+          docker --config "$(mktemp -d)" pull "$image"
+          test "$(docker image inspect -f '{{.Architecture}}' "$image")" = "$(if [ "$ARCH" = aarch64 ]; then echo arm64; else echo amd64; fi)"
+  release:
+    needs: images
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mybanksflow/config.yaml)
+          test -n "$version"
+          if ! gh release view "v$version" >/dev/null 2>&1; then
+            gh release create "v$version" --target "$GITHUB_SHA" --title "MyBanksFlow $version" --notes "Prebuilt and validated AMD64 image."
+          fi
+import urllib.request, urllib.error\ntry: urllib.request.urlopen("http://172.30.32.3:8099/",timeout=2)\nexcept urllib.error.HTTPError as e: assert e.code == 403\nelse: raise AssertionError("Unauthorized ingress accepted")'
           done
       - name: Security scan
         uses: aquasecurity/trivy-action@0.35.0
