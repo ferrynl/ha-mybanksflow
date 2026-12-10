@@ -52,48 +52,15 @@ jobs:
             done
             test "$ready" = 1
             docker exec mbf-test test -s /data/admin.json
-            docker run --rm --network mbf-test --ip 172.30.32.4 --entrypoint python3 mybanksflow-native:test -c 
-          done
-      - name: Security scan
-        uses: aquasecurity/trivy-action@0.35.0
-        with:
-          version: 'v0.77.0'
-          image-ref: mybanksflow-native:test
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-      - name: Publish and verify public image
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/ferrynl/mybanksflow-${ARCH}:${APP_VERSION}"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag mybanksflow-native:test "$image"
-          docker push "$image"
-          docker logout ghcr.io
-          docker image rm "$image"
-          docker --config "$(mktemp -d)" pull "$image"
-          test "$(docker image inspect -f '{{.Architecture}}' "$image")" = "$(if [ "$ARCH" = aarch64 ]; then echo arm64; else echo amd64; fi)"
-  release:
-    needs: images
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version=$(sed -nE 's/^version: "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' mybanksflow/config.yaml)
-          test -n "$version"
-          if ! gh release view "v$version" >/dev/null 2>&1; then
-            gh release create "v$version" --target "$GITHUB_SHA" --title "MyBanksFlow $version" --notes "Prebuilt and validated AMD64 image."
-          fi
-import urllib.request, urllib.error\ntry: urllib.request.urlopen("http://172.30.32.3:8099/",timeout=2)\nexcept urllib.error.HTTPError as e: assert e.code == 403\nelse: raise AssertionError("Unauthorized ingress accepted")'
+            docker run --rm -i --network mbf-test --ip 172.30.32.4 --entrypoint python3 mybanksflow-native:test - <<'PY'
+          import urllib.request, urllib.error
+          try:
+              urllib.request.urlopen("http://172.30.32.3:8099/", timeout=2)
+          except urllib.error.HTTPError as error:
+              assert error.code == 403
+          else:
+              raise AssertionError("Unauthorized ingress accepted")
+          PY
           done
       - name: Security scan
         uses: aquasecurity/trivy-action@0.35.0
