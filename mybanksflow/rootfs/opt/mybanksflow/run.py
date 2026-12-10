@@ -65,10 +65,12 @@ def main():
     # Allow the database user to reach its own private subdirectory, without
     # permitting directory listing or exposing root-owned secrets.
     os.chmod(DATA, 0o711)
+    print('MyBanksFlow: configuratie controleren', flush=True)
     secrets = load_secrets(DATA)
     initialized = (DATA / "admin.json").exists()
     options = json.loads((DATA / "options.json").read_text())
     admin = None if initialized else validate_options(options)
+    print('MyBanksFlow: database voorbereiden', flush=True)
     pg = DATA / "postgres"
     pg.mkdir(exist_ok=True)
     subprocess.run(["chown", "-R", "postgres:postgres", str(pg), "/run/postgresql"], check=True)
@@ -94,6 +96,7 @@ def main():
     else:
         raise RuntimeError("Database niet beschikbaar")
 
+    print('MyBanksFlow: database bootstrap', flush=True)
     with connect() as db, db.cursor() as cursor:
         cursor.execute("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'authenticator')")
         if not cursor.fetchone()[0]:
@@ -103,6 +106,7 @@ def main():
         cursor.execute("GRANT anon, authenticated, service_role TO supabase_storage_admin")
 
     password = secrets["db_password"]
+    print('MyBanksFlow: Auth starten', flush=True)
     auth = launch(["auth"], {
         "GOTRUE_API_HOST": "127.0.0.1", "GOTRUE_API_PORT": "9999", "API_EXTERNAL_URL": "http://127.0.0.1:8099/auth/v1",
         "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_DATABASE_URL": f"postgres://supabase_auth_admin:{password}@127.0.0.1:5432/postgres",
@@ -113,6 +117,7 @@ def main():
     wait_ready("http://127.0.0.1:9999/health", auth)
     with connect() as db, db.cursor() as cursor:
         cursor.execute("GRANT EXECUTE ON FUNCTION auth.uid(), auth.role(), auth.jwt() TO anon, authenticated, service_role, supabase_storage_admin")
+    print('MyBanksFlow: Storage starten', flush=True)
     storage = launch(["node", "dist/start/server.js"], {
         "PORT": "5000", "HOST": "127.0.0.1", "ANON_KEY": secrets["anon_key"], "SERVICE_KEY": secrets["service_key"],
         "PGRST_JWT_SECRET": secrets["jwt_secret"], "JWT_SECRET": secrets["jwt_secret"],
@@ -126,6 +131,7 @@ def main():
     }, cwd="/opt/storage")
     wait_ready("http://127.0.0.1:5000/status", storage)
 
+    print('MyBanksFlow: migraties uitvoeren', flush=True)
     # Ledger lives outside exposed public schemas; each migration is atomic.
     with connect() as db, db.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(819102)")
@@ -148,6 +154,7 @@ def main():
         cursor.execute("GRANT ALL ON ALL TABLES IN SCHEMA storage TO service_role")
         cursor.execute("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA storage TO anon, authenticated, service_role")
 
+    print('MyBanksFlow: beheerder controleren', flush=True)
     if admin:
         email, admin_password = admin
         # A retry after interruption reuses the account, rather than promoting
@@ -164,6 +171,7 @@ def main():
             cursor.execute("INSERT INTO public.user_roles (user_id, role) VALUES (%s, 'admin') ON CONFLICT DO NOTHING", (account["id"],))
         (DATA / "admin.json").write_text(json.dumps({"id": account["id"]}))
 
+    print('MyBanksFlow: REST starten', flush=True)
     rest = launch(["postgrest"], {
         "PGRST_DB_URI": f"postgres://authenticator:{password}@127.0.0.1:5432/postgres", "PGRST_DB_SCHEMAS": "public",
         "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secrets["jwt_secret"], "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_SERVER_PORT": "3000",
@@ -187,7 +195,7 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         # Avoid dumping upstream responses/SQL containing credentials.
-        print("MyBanksFlow kon niet starten. Controleer instellingen of herstel de laatste volledige back-up.")
+        print(f"MyBanksFlow kon niet starten ({type(error).__name__}). Controleer instellingen of herstel de laatste volledige back-up.", flush=True)
         stop()
         raise SystemExit(1) from None
     finally:
