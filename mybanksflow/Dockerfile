@@ -1,6 +1,6 @@
 # The package script creates this Dockerfile's complete build context.
 # Only amd64 is offered until the complete appliance has been validated on ARM.
-FROM supabase/gotrue:v2.172.1 AS auth
+FROM supabase/gotrue:v2.199.0 AS auth
 FROM postgrest/postgrest:v12.2.8 AS rest
 
 # Use the same Node.js and musl packages for building and running Storage.
@@ -16,7 +16,7 @@ WORKDIR /opt/storage
 RUN curl -fsSL https://github.com/supabase/storage/archive/refs/tags/v1.14.6.tar.gz | tar xz --strip-components=1 \
     && grep -Fq "result.rows[0].exists === 'true'" src/internal/database/migrations/migrate.ts \
     && sed -i "s/result\.rows\[0\]\.exists === 'true'/result.rows[0].exists === true/" src/internal/database/migrations/migrate.ts \
-    && npm ci && npm run build && npm prune --omit=dev
+    && npm ci && npm update --no-audit --no-fund && npm run build && npm prune --omit=dev
 
 FROM node_runtime AS frontend
 RUN apk add --no-cache npm
