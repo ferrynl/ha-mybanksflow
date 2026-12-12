@@ -29,7 +29,7 @@ RUN npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
     && npm ci --no-audit --no-fund && npm run build -- --base=./
 
 FROM node_runtime
-RUN apk add --no-cache postgresql15 postgresql15-contrib nginx python3 py3-psycopg2 libstdc++ libgcc ca-certificates \
+RUN apk add --no-cache postgresql15 postgresql15-contrib nginx python3 py3-psycopg2 libstdc++ libgcc libatomic ca-certificates \
     && mkdir -p /run/postgresql /opt/mybanksflow/migrations /web
 COPY --from=auth /src/auth/auth /usr/local/bin/auth
 COPY --from=auth /src/auth/migrations /opt/auth/migrations
