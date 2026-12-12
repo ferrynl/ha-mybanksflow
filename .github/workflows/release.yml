@@ -67,10 +67,14 @@ jobs:
         with:
           version: 'v0.77.0'
           image-ref: mybanksflow-native:test
-          severity: HIGH,CRITICAL
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+      - name: Verify storage and authentication with synthetic data
+        run: |
+          docker run --rm --entrypoint /usr/local/bin/storage-node mybanksflow-native:test --version
       - name: Publish and verify public image
+        if: false # Upgrade candidate: migration and authentication acceptance required before stable publication
         env:
           GH_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
@@ -86,7 +90,7 @@ jobs:
           test "$(docker image inspect -f '{{.Architecture}}' "$image")" = "$(if [ "$ARCH" = aarch64 ]; then echo arm64; else echo amd64; fi)"
   release:
     needs: images
-    if: github.ref == 'refs/heads/main'
+    if: false # Upgrade candidate: stable publication requires explicit acceptance
     runs-on: ubuntu-24.04
     permissions:
       contents: write

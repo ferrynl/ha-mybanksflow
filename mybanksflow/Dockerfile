@@ -1,6 +1,15 @@
 # The package script creates this Dockerfile's complete build context.
 # Only amd64 is offered until the complete appliance has been validated on ARM.
-FROM supabase/gotrue:v2.199.0 AS auth
+FROM golang:1.27.4-alpine3.23 AS auth
+RUN apk add --no-cache git make ca-certificates
+WORKDIR /src/auth
+RUN git clone --depth 1 --branch v2.199.0 https://github.com/supabase/auth.git . \
+    && go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.62.0 \
+    && go mod tidy \
+    && CGO_ENABLED=0 RELEASE_VERSION=v2.199.0 make build \
+    && go version -m auth | grep -F 'v4.1.6' \
+    && go version -m auth | grep -F 'v0.62.0'
+
 FROM postgrest/postgrest:v12.2.8 AS rest
 
 # Use the same Node.js and musl packages for building and running Storage.
@@ -8,16 +17,8 @@ FROM alpine:3.22 AS node_runtime
 RUN apk upgrade --no-cache && apk add --no-cache 'nodejs~22' \
     && node --version | grep -E '^v22\.'
 
-FROM node_runtime AS storage
-RUN apk add --no-cache npm curl python3 make g++
-WORKDIR /opt/storage
-# pg returns SELECT EXISTS as a boolean. Keep Storage on its own schema
-# instead of granting database-wide CREATE for a redundant CREATE SCHEMA.
-RUN curl -fsSL https://github.com/supabase/storage/archive/refs/tags/v1.14.6.tar.gz | tar xz --strip-components=1 \
-    && grep -Fq "result.rows[0].exists === 'true'" src/internal/database/migrations/migrate.ts \
-    && sed -i "s/result\.rows\[0\]\.exists === 'true'/result.rows[0].exists === true/" src/internal/database/migrations/migrate.ts \
-    && npm ci && npm update --no-audit --no-fund && npm run build && npm prune --omit=dev
-
+# Use upstream's supported Node 26 runtime and matching native dependencies.
+FROM supabase/storage-api:v1.109.2 AS storage
 FROM node_runtime AS frontend
 RUN apk add --no-cache npm
 WORKDIR /web
@@ -30,10 +31,13 @@ RUN npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
 FROM node_runtime
 RUN apk add --no-cache postgresql15 postgresql15-contrib nginx python3 py3-psycopg2 libstdc++ libgcc ca-certificates \
     && mkdir -p /run/postgresql /opt/mybanksflow/migrations /web
-COPY --from=auth /usr/local/bin/auth /usr/local/bin/auth
-COPY --from=auth /usr/local/etc/auth/migrations /opt/auth/migrations
+COPY --from=auth /src/auth/auth /usr/local/bin/auth
+COPY --from=auth /src/auth/migrations /opt/auth/migrations
 COPY --from=rest /bin/postgrest /usr/local/bin/postgrest
-COPY --from=storage /opt/storage /opt/storage
+COPY --from=storage /app /opt/storage
+COPY --from=storage /usr/local/bin/node /usr/local/bin/storage-node
+RUN /usr/local/bin/storage-node --version | grep -E '^v26\.' \
+    && test -f /opt/storage/dist/start/server.js
 COPY --from=frontend /web/dist /web
 COPY rootfs/ /
 ARG BUILD_VERSION=1.0.2

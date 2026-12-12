@@ -1,3 +1,8 @@
+## Unreleased security upgrade
+
+- Evaluate Supabase Storage v1.109.2 and rebuild Auth v2.199.0 with patched go-jose and x/net.
+- Block stable publication pending actual startup, storage, authentication and upgrade validation.
+
 # 1.0.2
 
 - Vooraf gebouwde en geteste AMD64-container, zonder lokale Docker-build.

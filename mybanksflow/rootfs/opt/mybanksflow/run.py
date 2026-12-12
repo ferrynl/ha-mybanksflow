@@ -118,7 +118,7 @@ def main():
     with connect() as db, db.cursor() as cursor:
         cursor.execute("GRANT EXECUTE ON FUNCTION auth.uid(), auth.role(), auth.jwt() TO anon, authenticated, service_role, supabase_storage_admin")
     print('MyBanksFlow: Storage starten', flush=True)
-    storage = launch(["node", "dist/start/server.js"], {
+    storage = launch(["/usr/local/bin/storage-node", "dist/start/server.js"], {
         "PORT": "5000", "HOST": "127.0.0.1", "ANON_KEY": secrets["anon_key"], "SERVICE_KEY": secrets["service_key"],
         "PGRST_JWT_SECRET": secrets["jwt_secret"], "JWT_SECRET": secrets["jwt_secret"],
         "DATABASE_URL": f"postgres://supabase_storage_admin:{password}@127.0.0.1:5432/postgres",
